@@ -17,7 +17,9 @@ Local CRX and ZIP installation, and unpacked extension testing, are provided thr
 
 ## Project status
 
-This repository is the source-code fork and rebranding work-in-progress. A branded APK has **not** been built or tested yet. The Android browser engine is a full Chromium build, not a lightweight WebView wrapper.
+This repository contains the OreoBrowser source fork and a prebuilt-APK rebranding workflow. The workflow downloads the latest upstream Titanium APK, changes the launcher name and icon, then rebuilds and signs the APK without compiling Chromium from source. A branded APK is **not available until the workflow completes successfully**.
+
+The repackaged APK keeps the upstream application package ID and browser behavior. It is experimental, and each workflow run currently uses a temporary signing key; installing a later build may require uninstalling the previous OreoBrowser build first. The source-build workflow remains available for a full Chromium rebuild when suitable hardware is available.
 
 ## Building
 
