@@ -1,4 +1,5 @@
 name: Build OreoBrowser from prebuilt Titanium APK
+# Triggered from the main branch to produce downloadable signed APK releases.
 
 on:
   workflow_dispatch:
