@@ -28,7 +28,7 @@ jobs:
       - name: Install APK tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y apktool librsvg2-bin
+          sudo apt-get install -y librsvg2-bin
           
       - name: Set up Android build tools
         uses: android-actions/setup-android@v3
@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a; do
-            apktool d -f "upstream-$abi.apk" -o "decoded-$abi"
+            java -jar "$RUNNER_TEMP/apktool.jar" d -f "upstream-$abi.apk" -o "decoded-$abi"
             python3 - "$abi" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
@@ -107,7 +107,7 @@ jobs:
           keypass="temporary-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           keytool -genkeypair -keystore "$key" -storepass "$keypass" -keypass "$keypass" -alias oreobrowser -dname "CN=OreoBrowser" -keyalg RSA -keysize 2048 -validity 10000
           for abi in arm64-v8a armeabi-v7a; do
-            apktool b "decoded-$abi" -o "unsigned-$abi.apk"
+            java -jar "$RUNNER_TEMP/apktool.jar" b "decoded-$abi" -o "unsigned-$abi.apk"
             "$sdk/zipalign" -f -p 4 "unsigned-$abi.apk" "aligned-$abi.apk"
             "$sdk/apksigner" sign --ks "$key" --ks-pass "pass:$keypass" --key-pass "pass:$keypass" --out "release/OreoBrowser-$abi.apk" "aligned-$abi.apk"
             "$sdk/apksigner" verify --verbose "release/OreoBrowser-$abi.apk"
