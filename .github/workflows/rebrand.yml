@@ -31,6 +31,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y librsvg2-bin
           
+      - name: Download APKTool
+        run: |
+          set -euo pipefail
+          release="$(curl -fsSL https://api.github.com/repos/iBotPeaches/Apktool/releases/latest)"
+          url="$(echo "$release" | jq -r '.assets[] | select(.name | test("^apktool_[0-9.]+\\.jar$")) | .browser_download_url' | head -n1)"
+          test -n "$url"
+          curl -fL --retry 3 "$url" -o "$RUNNER_TEMP/apktool.jar"
+
       - name: Set up Android build tools
         uses: android-actions/setup-android@v3
 
