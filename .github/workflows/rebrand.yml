@@ -1,0 +1,129 @@
+name: Build OreoBrowser from prebuilt Titanium APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/rebrand.yml"
+      - "res/icon.svg"
+
+permissions:
+  contents: write
+
+jobs:
+  rebrand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out OreoBrowser
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install APK tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool librsvg2-bin
+          
+      - name: Set up Android build tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: sdkmanager "build-tools;35.0.0"
+
+      - name: Download latest upstream Titanium APKs
+        id: upstream
+        run: |
+          set -euo pipefail
+          release="$(curl -fsSL https://api.github.com/repos/jqssun/android-titanium-browser/releases/latest)"
+          echo "$release" > upstream-release.json
+          version="$(jq -r '.tag_name' upstream-release.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          for abi in arm64-v8a armeabi-v7a; do
+            url="$(jq -r --arg suffix "-${abi}.apk" '.assets[] | select(.name | endswith($suffix)) | .browser_download_url' upstream-release.json | head -n1)"
+            if [ -z "$url" ] || [ "$url" = "null" ]; then
+              echo "No upstream APK found for $abi"
+              exit 1
+            fi
+            curl -fL --retry 3 "$url" -o "upstream-$abi.apk"
+          done
+
+      - name: Rebrand APK resources
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a; do
+            apktool d -f "upstream-$abi.apk" -o "decoded-$abi"
+            python3 - "$abi" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          abi = sys.argv[1]
+          root_dir = Path(f"decoded-{abi}")
+          manifest = root_dir / "AndroidManifest.xml"
+          android = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(manifest)
+          app = tree.getroot().find("application")
+          if app is None:
+              raise SystemExit("Could not find Android application manifest node")
+          app.set(android + "label", "OreoBrowser")
+          app.set(android + "icon", "@mipmap/oreo_launcher")
+          app.set(android + "roundIcon", "@mipmap/oreo_launcher")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+
+          for strings in (root_dir / "res").glob("values*/strings.xml"):
+              try:
+                  st = ET.parse(strings)
+                  changed = False
+                  for node in st.getroot().findall("string"):
+                      if node.attrib.get("name") in {"app_name", "application_name", "application_title"}:
+                          node.text = "OreoBrowser"
+                          changed = True
+                  if changed:
+                      st.write(strings, encoding="utf-8", xml_declaration=True)
+              except ET.ParseError:
+                  pass
+          PY
+            mkdir -p "decoded-$abi/res/mipmap-mdpi" "decoded-$abi/res/mipmap-hdpi" "decoded-$abi/res/mipmap-xhdpi" "decoded-$abi/res/mipmap-xxhdpi" "decoded-$abi/res/mipmap-xxxhdpi"
+            rsvg-convert -w 48 -h 48 -o "decoded-$abi/res/mipmap-mdpi/oreo_launcher.png" res/icon.svg
+            rsvg-convert -w 72 -h 72 -o "decoded-$abi/res/mipmap-hdpi/oreo_launcher.png" res/icon.svg
+            rsvg-convert -w 96 -h 96 -o "decoded-$abi/res/mipmap-xhdpi/oreo_launcher.png" res/icon.svg
+            rsvg-convert -w 144 -h 144 -o "decoded-$abi/res/mipmap-xxhdpi/oreo_launcher.png" res/icon.svg
+            rsvg-convert -w 192 -h 192 -o "decoded-$abi/res/mipmap-xxxhdpi/oreo_launcher.png" res/icon.svg
+          done
+
+      - name: Rebuild and sign OreoBrowser APKs
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p release
+          key="$RUNNER_TEMP/oreo-temporary.jks"
+          keypass="temporary-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          keytool -genkeypair -keystore "$key" -storepass "$keypass" -keypass "$keypass" -alias oreobrowser -dname "CN=OreoBrowser" -keyalg RSA -keysize 2048 -validity 10000
+          for abi in arm64-v8a armeabi-v7a; do
+            apktool b "decoded-$abi" -o "unsigned-$abi.apk"
+            "$sdk/zipalign" -f -p 4 "unsigned-$abi.apk" "aligned-$abi.apk"
+            "$sdk/apksigner" sign --ks "$key" --ks-pass "pass:$keypass" --key-pass "pass:$keypass" --out "release/OreoBrowser-$abi.apk" "aligned-$abi.apk"
+            "$sdk/apksigner" verify --verbose "release/OreoBrowser-$abi.apk"
+          done
+
+      - name: Publish APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: oreobrowser-prebuilt-${{ github.run_number }}
+          name: OreoBrowser prebuilt build ${{ github.run_number }}
+          prerelease: true
+          body: |
+            OreoBrowser is a personal rebrand of the upstream Titanium Browser Android APK.
+            Upstream version: ${{ steps.upstream.outputs.version }}
+
+            This build reuses the upstream Chromium engine and extension implementation. It changes the launcher name and icon only; the upstream package ID and application behavior remain unchanged.
+
+            **Important:** this is an experimental repackaged APK. It is signed with a temporary key for this build, so a later build may require uninstalling this copy before installing the next one. Keep the upstream GPL-2.0 license and source attribution.
+          files: release/*.apk
